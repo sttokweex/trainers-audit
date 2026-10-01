@@ -4,6 +4,7 @@ import { examLawGuides } from './exam-law-guides'
 import { migratedExamPractice } from './exam-practice-migrated'
 import { examProgramExpansion } from './exam-program-expansion'
 import { examOfficialSyllabus } from './exam-official-syllabus'
+import { sectionGuides } from './exam-notes/section-guides'
 
 /** Темы, модули и содержание ниже составлены по программе из файла пользователя. */
 const baseExamPrepArticles: TheoryArticle[] = [
@@ -312,11 +313,25 @@ function getSectionSources(topic: string, sections: ExamSyllabusSection[]): stri
     else moduleSources.push(row)
   }
   const orderedGroups = [...grouped.entries()]
+  const canonicalTitle = (value: string) => value
+    .normalize('NFKC')
+    .toLocaleLowerCase('ru-RU')
+    .replace(/[.。]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const assignedTitles = new Set<string>()
   const sectionGroups = sections.map((section, index) => {
-    const found = orderedGroups.find(([title]) => title.replace(/\s+/g, ' ').trim() === section.title)
-    return found?.[1] ?? orderedGroups[index]?.[1] ?? []
+    const exact = orderedGroups.find(([title]) => canonicalTitle(title) === canonicalTitle(section.title))
+    const fallback = exact && !assignedTitles.has(exact[0])
+      ? exact
+      : orderedGroups.find(([title]) => !assignedTitles.has(title)) ?? orderedGroups[index]
+    if (fallback) assignedTitles.add(fallback[0])
+    return fallback?.[1] ?? []
   })
-  if (sectionGroups.length) sectionGroups[0] = [...moduleSources, ...(sectionGroups[0] ?? [])]
+  // A syllabus/source document can use different section wording. Keep every
+  // listed source visible even when its heading cannot be matched exactly.
+  const unassigned = orderedGroups.filter(([title]) => !assignedTitles.has(title)).flatMap(([, entries]) => entries)
+  if (sectionGroups.length) sectionGroups[0] = [...moduleSources, unassigned, ...(sectionGroups[0] ?? [])].flat()
 
   // В исходном DOCX весь список по устойчивости приведён у модуля целиком,
   // поэтому дополнительные источники распределяются по предмету их названия.
@@ -334,9 +349,8 @@ function renderSectionedModule(article: TheoryArticle): string {
   const sections = getSyllabusSections(article.topic)
   if (!sections.length) return `${article.body}${examDeepDive[article.id] ?? ''}${examLawGuides[article.topic] ?? ''}${examProgramExpansion[article.topic] ?? ''}${examOfficialSyllabus[article.topic] ?? ''}${sourceListHtml(article.topic)}`
 
-  const sourceNotes = [article.body, examDeepDive[article.id] ?? '', examLawGuides[article.topic] ?? '', examProgramExpansion[article.topic] ?? ''].join('')
+  const sourceNotes = [article.body, examDeepDive[article.id] ?? '', examLawGuides[article.topic] ?? ''].join('')
   const blocks = splitStudyBlocks(sourceNotes)
-  const noteGroups = sections.map(() => [] as string[])
   const totalItems = sections.reduce((sum, section) => sum + Math.max(1, section.items), 0)
   const boundaries: number[] = []
   let accumulated = 0
@@ -344,16 +358,22 @@ function renderSectionedModule(article: TheoryArticle): string {
     accumulated += Math.max(1, section.items) / totalItems
     boundaries.push(accumulated)
   }
-  blocks.forEach((block, blockIndex) => {
-    const plain = block.replace(/<[^>]+>/g, ' ').toLowerCase()
-    const terms = sectionNoteKeywords[article.id] ?? []
-    const scores = sections.map((_, index) => (terms[index] ?? []).reduce((score, term) => score + (plain.includes(term) ? 1 : 0), 0))
-    const highest = Math.max(0, ...scores)
-    const proportionalPosition = (blockIndex + 0.5) / Math.max(1, blocks.length)
-    const fallback = Math.max(0, boundaries.findIndex((boundary) => proportionalPosition <= boundary))
-    const group = highest ? scores.indexOf(highest) : fallback
-    noteGroups[group]?.push(block.replace(/<h5\b([^>]*)>/g, '<h6$1>').replace(/<\/h5>/g, '</h6>'))
-  })
+  const groupStudyBlocks = (candidateBlocks: string[]) => {
+    const groups = sections.map(() => [] as string[])
+    candidateBlocks.forEach((block, blockIndex) => {
+      const plain = block.replace(/<[^>]+>/g, ' ').toLowerCase()
+      const terms = sectionNoteKeywords[article.id] ?? []
+      const scores = sections.map((_, index) => (terms[index] ?? []).reduce((score, term) => score + (plain.includes(term) ? 1 : 0), 0))
+      const highest = Math.max(0, ...scores)
+      const proportionalPosition = (blockIndex + 0.5) / Math.max(1, candidateBlocks.length)
+      const fallback = Math.max(0, boundaries.findIndex((boundary) => proportionalPosition <= boundary))
+      const group = highest ? scores.indexOf(highest) : fallback
+      groups[group]?.push(block.replace(/<h5\b([^>]*)>/g, '<h6$1>').replace(/<\/h5>/g, '</h6>'))
+    })
+    return groups
+  }
+  const noteGroups = groupStudyBlocks(blocks)
+  const supplementaryGroups = groupStudyBlocks(splitStudyBlocks(examProgramExpansion[article.topic] ?? ''))
 
   const sources = getSectionSources(article.topic, sections)
   const listedSectionTitles = (examSources[article.topic] ?? []).filter((row) => /^Раздел\s+\d+\./i.test(row)).map((row) => row.replace(/\s+/g, ' ').trim())
@@ -367,7 +387,10 @@ function renderSectionedModule(article: TheoryArticle): string {
     const title = listedSectionTitles.length === sections.length ? listedSectionTitles[index] : section.title
     const topicNames = [...section.outline.matchAll(/<h6\b[^>]*>([\s\S]*?)<\/h6>/g)].map((match) => (match[1] ?? '').replace(/<[^>]+>/g, '').trim())
     const selfCheck = topicNames.slice(0, 4).map((name) => `<li>Объясните своими словами: <b>${name}</b>; назовите критерии, основные этапы и исключения.</li>`).join('')
-    return `<h5>${title}</h5>${noteGroups[index]?.join('') ?? ''}<details class="exam-syllabus"><summary>Все темы и подпункты этого раздела (${section.items})</summary><div class="exam-syllabus-content">${section.outline}</div></details><h6>+Дополнительно (вне списка)</h6><p>Для актуализации и расширения материала используйте ${supplementarySource(article.topic)}. Ресурс не заменяет источники основного перечня и нужен для проверки редакций, новых публикаций и связанных профессиональных требований. В рекомендованной библиографии названия книг не сопровождаются номерами глав; конкретные главы требуют проверки по полному тексту издания.</p><h6>! Важно для экзамена</h6><p>${focus}</p><p><b>Вопросы для самопроверки по темам раздела:</b></p><ol>${selfCheck}</ol><p>В письменном ответе назовите точный пункт программы и источник, примените правило к фактам кейса, укажите необходимые доказательства/расчёт и сформулируйте вывод с оговоркой по недостающим данным.</p><h6>Источники этого раздела</h6><details class="exam-sources"><summary>Показать источники (${(sources[index] ?? []).length})</summary><ol>${items}</ol></details><div data-exam-quiz="${article.id}:${index}"></div>`
+    const notesHtml = `${sectionGuides[article.topic]?.[index] ?? ''}${noteGroups[index]?.join('') ?? ''}`
+    const extraHtml = `${supplementaryGroups[index]?.join('') ?? ''}<p>Для актуализации и расширения материала используйте ${supplementarySource(article.topic)}. Ресурс не заменяет источники основного перечня и нужен для проверки редакций, новых публикаций и связанных профессиональных требований. В рекомендованной библиографии названия книг не сопровождаются номерами глав; конкретные главы требуют проверки по полному тексту издания.</p>`
+    const examHtml = `<p>${focus}</p><p><b>Вопросы для самопроверки по темам раздела:</b></p><ol>${selfCheck}</ol><p>В письменном ответе назовите точный пункт программы и источник, примените правило к фактам кейса, укажите необходимые доказательства/расчёт и сформулируйте вывод с оговоркой по недостающим данным.</p>`
+    return `<h5>${title}</h5>${notesHtml}<details class="exam-syllabus"><summary>Все темы и подпункты этого раздела (${section.items})</summary><div class="exam-syllabus-content">${section.outline}</div></details><h6>+Дополнительно (вне списка)</h6>${extraHtml}<h6>! Важно для экзамена</h6>${examHtml}<h6>Источники этого раздела</h6><details class="exam-sources"><summary>Показать источники (${(sources[index] ?? []).length})</summary><ol>${items}</ol></details><div data-exam-quiz="${article.id}:${index}"></div>`
   }).join('')
 }
 

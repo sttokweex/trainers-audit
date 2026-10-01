@@ -27,8 +27,8 @@ export const auditPack: ContentPack = {
   cards,
   examPrep: {
     categories: [
-      { name:'I этап', topics: examPrepArticles.slice(0, 5).map((article) => article.topic) },
-      { name:'II этап', topics: examPrepArticles.slice(5).map((article) => article.topic) },
+      { name:'1 этап', topics: examPrepArticles.slice(0, 5).map((article) => article.topic) },
+      { name:'2 этап', topics: examPrepArticles.slice(5).map((article) => article.topic) },
     ],
     theory: examPrepArticles,
     questions: examPrepQuestions,
