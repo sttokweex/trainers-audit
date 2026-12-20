@@ -6,5 +6,6 @@
 - If `CODEX_PREVIEW_HOST` is available from the current environment's HTTP portal, pass its exact hostname in that variable when starting the script so Vite accepts the preview host.
 - Use only the exact HTTP preview URL returned by the current environment status; never construct or reuse a preview hostname from another chat.
 - If the hosted preview returns `403 Access denied`, open port 5173 with `codex_app__open_cloud_preview` and give the user the returned `localUrl` instead of the hosted URL.
+- When starting a project, provide a preview link only after verifying that it opens in the user's browser. A successful response from an internal server address alone does not verify the user-facing link.
 - For every user-requested code or documentation change, commit it directly to `main` and push it to `origin/main`.
 - After each push, check the GitHub Pages workflow and deployment status. Report publication as successful only after the workflow completes successfully; report any failure or pending status accurately.
