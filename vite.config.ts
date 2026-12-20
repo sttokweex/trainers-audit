@@ -9,6 +9,11 @@ const single = process.env.SINGLE === '1'
 export default defineConfig({
   base: './',
   plugins: [react(), ...(single ? [viteSingleFile()] : [])],
+  server: {
+    allowedHosts: process.env.CODEX_PREVIEW_HOST ? [process.env.CODEX_PREVIEW_HOST] : [],
+    port: 5173,
+    strictPort: true,
+  },
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
